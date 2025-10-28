@@ -1,0 +1,184 @@
+openapi: 3.0.0
+info:
+  title: Distributed Queue API
+  version: "1.0.0"
+  description: API untuk mengelola antrian pesan terdistribusi (at-least-once) menggunakan consistent hashing.
+
+servers:
+  - url: http://localhost:8011
+    description: Development server (Queue Node 1)
+  - url: http://localhost:8012
+    description: Development server (Queue Node 2)
+  - url: http://localhost:8013
+    description: Development server (Queue Node 3)
+
+tags:
+  - name: QueueAPI
+    description: Operasi utama untuk mengirim, menerima, dan mengakui pesan.
+  - name: HealthAPI
+    description: Endpoint untuk memeriksa status node.
+
+paths:
+  /queue/produce:
+    post:
+      tags:
+        - QueueAPI
+      summary: Memproduksi (mengirim) pesan ke antrian
+      description: Mengirim pesan ke node yang sesuai berdasarkan consistent hashing key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: Kunci untuk consistent hashing (opsional, default UUID).
+                  example: "user-123"
+                message:
+                  type: string
+                  description: Isi pesan yang akan dikirim.
+                  example: "{\"order_id\": 5, \"item\": \"book\"}"
+              required:
+                - message
+      responses:
+        '200':
+          description: Pesan berhasil diproduksi pada node yang benar dan replikasi dimulai.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message_id:
+                    type: string
+                    example: "uuid-..."
+        '307':
+          description: Redirect ke node yang benar berdasarkan hash key.
+        '400':
+          description: Payload JSON tidak valid atau message kosong.
+        '503':
+          description: Node target tidak ditemukan atau tidak tersedia.
+        '500':
+          description: Kesalahan internal server saat memproduksi pesan.
+
+  /queue/consume:
+    post:
+      tags:
+        - QueueAPI
+      summary: Mengkonsumsi (mengambil) satu pesan dari antrian
+      description: Mengambil pesan berikutnya dari node yang sesuai berdasarkan key (jika ada). Pesan akan masuk ke state in-flight.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: Kunci untuk menentukan node target (opsional, default 'default').
+                  example: "user-123"
+      responses:
+        '200':
+          description: Pesan berhasil dikonsumsi (sekarang in-flight).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message_id:
+                    type: string
+                    example: "uuid-..."
+                  message:
+                    type: string
+                    example: "{\"order_id\": 5, \"item\": \"book\"}"
+        '404':
+          description: Tidak ada pesan di antrian node ini.
+        '307':
+          description: Redirect ke node yang benar berdasarkan hash key.
+        '503':
+          description: Node target tidak ditemukan atau tidak tersedia.
+        '500':
+          description: Kesalahan internal server.
+
+  /queue/ack:
+    post:
+      tags:
+        - QueueAPI
+      summary: Mengakui (acknowledge) pemrosesan pesan
+      description: Memberitahu sistem bahwa pesan dengan ID tertentu telah berhasil diproses, menghapusnya dari state in-flight.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message_id:
+                  type: string
+                  description: ID pesan yang telah selesai diproses.
+                  example: "uuid-..."
+              required:
+                - message_id
+      responses:
+        '200':
+          description: Pesan berhasil di-acknowledge dan dihapus dari in-flight.
+        '404':
+          description: Message ID tidak ditemukan di in-flight queue node ini (mungkin sudah di-ack, timeout, atau salah node).
+        '400':
+          description: message_id tidak ada dalam request body.
+        '500':
+          description: Kesalahan internal server.
+
+  /health:
+    get:
+      tags:
+        - HealthAPI
+      summary: Health Check Status Node
+      description: Mengembalikan status node saat ini, termasuk ID dan tipe node.
+      responses:
+        '200':
+          description: Status node saat ini.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id:
+                    type: integer
+                  status:
+                    type: string
+                    example: "running"
+                  type:
+                    type: string
+                    example: "queue_node"
+                example: {"node_id": 11, "status": "running", "type": "queue_node"}
+
+  /failed_peers:
+    get:
+      tags:
+        - HealthAPI
+      summary: Daftar Peer yang Gagal
+      description: Mengembalikan daftar ID peer node (dalam cluster ini) yang saat ini dianggap gagal oleh failure detector node ini.
+      responses:
+        '200':
+          description: Daftar ID peer yang gagal.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id:
+                    type: integer
+                  failed_peers:
+                    type: array
+                    items:
+                      type: integer
+                example: {"node_id": 11, "failed_peers": [13]}

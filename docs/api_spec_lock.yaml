@@ -1,0 +1,200 @@
+openapi: 3.0.0
+info:
+  title: Distributed Lock Manager API (Raft-based)
+  description: API untuk mengelola Distributed Locks (Exclusive/Shared) dengan Raft Consensus dan Deadlock Detection.
+  version: 1.0.0
+
+servers:
+  - url: http://{host}:{port}
+    variables:
+      host:
+        default: localhost
+        description: Hostname atau IP dari Lock Manager Node (Leader).
+      port:
+        default: '8001'
+        description: Port HTTP dari Lock Manager Node.
+
+tags:
+  - name: Locks
+    description: Operasi untuk mendapatkan dan melepaskan distributed locks.
+  - name: Debug
+    description: Endpoint untuk monitoring dan debugging internal.
+
+paths:
+  /lock/acquire:
+    post:
+      tags:
+        - Locks
+      summary: Mencoba mendapatkan Distributed Lock pada sebuah resource.
+      description: |
+        Endpoint ini mencoba mendapatkan lock (Exclusive atau Shared).
+        Jika lock berhasil didapatkan, permintaan direplikasi melalui Raft.
+        Jika lock tidak kompatibel, klien dicatat dalam Wait-For-Graph (WFG) dan dikembalikan status 429 (Too Many Requests).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - resource
+                - type
+              properties:
+                resource:
+                  type: string
+                  description: Nama unik resource yang ingin dikunci (misalnya, 'item_A', 'database_row_123').
+                  example: 'inventory:product_A'
+                type:
+                  type: string
+                  enum: [exclusive, shared]
+                  description: Tipe lock yang diminta. 'exclusive' (X) atau 'shared' (S).
+                  example: 'exclusive'
+                client_id:
+                  type: string
+                  description: ID unik klien/transaksi yang meminta lock. Akan digenerate jika kosong.
+                  example: 'txn-abc-123'
+      responses:
+        '200':
+          description: Lock berhasil didapatkan dan telah dikomit oleh Kuorum Raft.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Lock acquired and committed.
+                  client_id:
+                    type: string
+                    example: 'txn-abc-123'
+        '429':
+          description: Resource sedang sibuk (Lock Conflict). Klien telah dimasukkan ke Wait-For-Graph.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  error:
+                    type: string
+                    example: Resource busy. Client txn-abc-123 waiting.
+        '307':
+          $ref: '#/components/responses/NotLeaderRedirect'
+        '500':
+          $ref: '#/components/responses/RaftFailure'
+
+  /lock/release:
+    post:
+      tags:
+        - Locks
+      summary: Melepaskan Distributed Lock pada sebuah resource.
+      description: |
+        Melepaskan lock yang sebelumnya didapatkan. Lock release direplikasi melalui Raft.
+        Setelah rilis, klien akan dihapus dari Wait-For-Graph.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - resource
+                - client_id
+              properties:
+                resource:
+                  type: string
+                  description: Nama resource yang akan dilepaskan kuncinya.
+                  example: 'inventory:product_A'
+                type:
+                  type: string
+                  enum: [exclusive, shared, unknown]
+                  default: unknown
+                  description: Tipe lock yang dilepaskan (hanya untuk logging/context).
+                  example: 'exclusive'
+                client_id:
+                  type: string
+                  description: ID unik klien/transaksi yang akan melepaskan lock.
+                  example: 'txn-abc-123'
+      responses:
+        '200':
+          description: Lock berhasil dilepaskan dan telah dikomit oleh Kuorum Raft.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Lock released and committed.
+        '307':
+          $ref: '#/components/responses/NotLeaderRedirect'
+        '500':
+          $ref: '#/components/responses/RaftFailure'
+
+  /debug/wfg:
+    get:
+      tags:
+        - Debug
+      summary: Mengambil status Wait-For-Graph (WFG) saat ini.
+      description: Endpoint debug ini menunjukkan dependency graph dari klien yang menunggu (Deadlock Detection).
+      responses:
+        '200':
+          description: Status WFG berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  wait_for_graph:
+                    type: object
+                    description: Mapping {waiting_client_id: [holding_client_id, ...]}
+                    example:
+                      txn-a:
+                        - txn-b
+                      txn-b:
+                        - txn-c
+                      txn-c:
+                        - txn-a 
+        '500':
+          description: Internal Server Error.
+
+components:
+  responses:
+    NotLeaderRedirect:
+      description: Node ini bukan Leader. Klien harus mencoba lagi ke node Leader (menggunakan 'leader_id' jika tersedia).
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success:
+                type: boolean
+                example: false
+              error:
+                type: string
+                example: Not Leader
+              leader_id:
+                type: integer
+                nullable: true
+                example: 2
+    RaftFailure:
+      description: Replikasi log ke Kuorum Raft gagal (misalnya, timeout atau jaringan terputus).
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success:
+                type: boolean
+                example: false
+              error:
+                type: string
+                example: Raft replication failed: Replication Timeout

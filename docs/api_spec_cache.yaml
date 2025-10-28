@@ -1,0 +1,148 @@
+openapi: 3.0.0
+info:
+  title: Distributed Cache API (MESI)
+  version: "1.0.0"
+  description: API untuk mengelola cache terdistribusi dengan protokol koherensi MESI dan kebijakan LRU.
+
+servers:
+  - url: http://localhost:8021
+    description: Development server (Cache Node 1)
+  - url: http://localhost:8022
+    description: Development server (Cache Node 2)
+  - url: http://localhost:8023
+    description: Development server (Cache Node 3)
+
+tags:
+  - name: CacheAPI
+    description: Operasi utama untuk membaca dan menulis data cache.
+  - name: HealthAPI
+    description: Endpoint untuk memeriksa status node.
+
+paths:
+  /cache/read:
+    post:
+      tags:
+        - CacheAPI
+      summary: Membaca data dari cache
+      description: Mencoba membaca data berdasarkan key. Akan mencari di cache lokal, lalu ke direktori (Redis) jika cache miss. Mengikuti protokol MESI.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: Kunci data yang ingin dibaca.
+                  example: "product:123"
+              required:
+                - key
+      responses:
+        '200':
+          description: Data berhasil dibaca.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: string
+                    example: "{\"name\": \"Product A\", \"price\": 100}"
+                  state:
+                    type: string
+                    enum: [Modified, Exclusive, Shared, Invalid]
+                    example: "Shared"
+                  source:
+                    type: string
+                    description: Sumber data ('cache' atau 'memory/directory').
+                    example: "cache"
+        '404':
+          description: Data dengan kunci tersebut tidak ditemukan di cache maupun direktori.
+
+  /cache/write:
+    post:
+      tags:
+        - CacheAPI
+      summary: Menulis data ke cache
+      description: Menulis data baru untuk suatu key. Akan menginvalidasi cache di node lain jika diperlukan (protokol MESI).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: Kunci data yang ingin ditulis.
+                  example: "product:123"
+                value:
+                  type: string
+                  description: Nilai baru untuk data.
+                  example: "{\"name\": \"Product A Updated\", \"price\": 110}"
+              required:
+                - key
+                - value
+      responses:
+        '200':
+          description: Data berhasil ditulis dan cache di-update (termasuk invalidasi jika perlu).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+
+  /health:
+    get:
+      tags:
+        - HealthAPI
+      summary: Health Check Status Node
+      description: Mengembalikan status node saat ini, termasuk ID dan tipe node.
+      responses:
+        '200':
+          description: Status node saat ini.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id:
+                    type: integer
+                  status:
+                    type: string
+                    example: "running"
+                  type:
+                    type: string
+                    example: "cache_node"
+                example: {"node_id": 21, "status": "running", "type": "cache_node"}
+
+  /failed_peers:
+    get:
+      tags:
+        - HealthAPI
+      summary: Daftar Peer yang Gagal
+      description: Mengembalikan daftar ID peer node (dalam cluster ini) yang saat ini dianggap gagal oleh failure detector node ini.
+      responses:
+        '200':
+          description: Daftar ID peer yang gagal.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node_id:
+                    type: integer
+                  failed_peers:
+                    type: array
+                    items:
+                      type: integer
+                example: {"node_id": 21, "failed_peers": []}

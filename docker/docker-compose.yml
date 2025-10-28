@@ -1,0 +1,225 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 5
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  # -------------------------------------------------------------------
+  # A. Lock Manager Nodes (Raft Consensus - Min 3)
+  # -------------------------------------------------------------------
+  lock-node-1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: lock-node-1
+    ports:
+      - "8001:8001"
+    environment:
+      NODE_ID: 1
+      NODE_TYPE: lock_manager
+      NODE_PORT: 8001
+      REDIS_HOST: redis
+      RAFT_PEERS: 1:lock-node-1:8001,2:lock-node-2:8002,3:lock-node-3:8003
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  lock-node-2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: lock-node-2
+    ports:
+      - "8002:8002"
+    environment:
+      NODE_ID: 2
+      NODE_TYPE: lock_manager
+      NODE_PORT: 8002
+      REDIS_HOST: redis
+      RAFT_PEERS: 1:lock-node-1:8001,2:lock-node-2:8002,3:lock-node-3:8003
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  lock-node-3:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: lock-node-3
+    ports:
+      - "8003:8003"
+    environment:
+      NODE_ID: 3
+      NODE_TYPE: lock_manager
+      NODE_PORT: 8003
+      REDIS_HOST: redis
+      RAFT_PEERS: 1:lock-node-1:8001,2:lock-node-2:8002,3:lock-node-3:8003
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  # -------------------------------------------------------------------
+  # B. Distributed Queue System (Consistent Hashing - Min 3)
+  # -------------------------------------------------------------------
+  queue-node-1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: queue-node-1
+    ports:
+      - "8011:8011"
+    environment:
+      NODE_ID: 11
+      NODE_TYPE: queue_node
+      NODE_PORT: 8011
+      REDIS_HOST: redis
+      RAFT_PEERS: 11:queue-node-1:8011,12:queue-node-2:8012,13:queue-node-3:8013
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  queue-node-2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: queue-node-2
+    ports:
+      - "8012:8012"
+    environment:
+      NODE_ID: 12
+      NODE_TYPE: queue_node
+      NODE_PORT: 8012
+      REDIS_HOST: redis
+      RAFT_PEERS: 11:queue-node-1:8011,12:queue-node-2:8012,13:queue-node-3:8013
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  queue-node-3:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: queue-node-3
+    ports:
+      - "8013:8013"
+    environment:
+      NODE_ID: 13
+      NODE_TYPE: queue_node
+      NODE_PORT: 8013
+      REDIS_HOST: redis
+      RAFT_PEERS: 11:queue-node-1:8011,12:queue-node-2:8012,13:queue-node-3:8013
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  # -------------------------------------------------------------------
+  # C. Distributed Cache Coherence (MESI/LRU - Min 3)
+  # -------------------------------------------------------------------
+  cache-node-1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: cache-node-1
+    ports:
+      - "8021:8021"
+    environment:
+      NODE_ID: 21
+      NODE_TYPE: cache_node
+      NODE_PORT: 8021
+      REDIS_HOST: redis
+      RAFT_PEERS: 21:cache-node-1:8021,22:cache-node-2:8022,23:cache-node-3:8023
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  cache-node-2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: cache-node-2
+    ports:
+      - "8022:8022"
+    environment:
+      NODE_ID: 22
+      NODE_TYPE: cache_node
+      NODE_PORT: 8022
+      REDIS_HOST: redis
+      RAFT_PEERS: 21:cache-node-1:8021,22:cache-node-2:8022,23:cache-node-3:8023
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  cache-node-3:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: cache-node-3
+    ports:
+      - "8023:8023"
+    environment:
+      NODE_ID: 23
+      NODE_TYPE: cache_node
+      NODE_PORT: 8023
+      REDIS_HOST: redis
+      RAFT_PEERS: 21:cache-node-1:8021,22:cache-node-2:8022,23:cache-node-3:8023
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+  # -------------------------------------------------------------------
+  # D. Load Testing Service (Locust)
+  # -------------------------------------------------------------------
+  locust:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.node
+    container_name: locust
+    ports:
+      - "8089:8089" # Port Web UI Locust
+    environment:
+      LOCK_MANAGER_HOST: http://lock-node-1:8001
+      QUEUE_NODE_HOST: http://queue-node-1:8011
+      CACHE_NODE_HOST: http://cache-node-1:8021
+    command: locust -f benchmarks/load_test_scenarios.py --web-host 0.0.0.0
+    depends_on:
+      lock-node-1:
+        condition: service_started
+      queue-node-1:
+        condition: service_started
+      cache-node-1:
+        condition: service_started
+    networks: # <-- 1. Tambahkan network
+      - dist_sync_net
+
+# --- 2. DEFINISI NETWORK ---
+networks:
+  dist_sync_net:
+    driver: bridge

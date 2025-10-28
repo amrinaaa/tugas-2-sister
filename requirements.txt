@@ -1,0 +1,19 @@
+# Web server
+aiohttp
+
+# Untuk .env file configuration
+python-dotenv
+
+# Klien Redis
+redis>=4.0.0
+
+# Testing
+pytest
+pytest-asyncio
+
+# Performance Testing
+locust
+
+# API Documentation (Swagger)
+aiohttp-swagger3
+pyyaml
